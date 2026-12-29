@@ -1,5 +1,5 @@
 /* SensusKu service worker — cache-first untuk aset aplikasi agar jalan offline. */
-const CACHE = 'sensusku-v1';
+const CACHE = 'sensusku-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -29,6 +29,9 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  // Peta Google Maps (lintas origin) dibiarkan dimuat browser apa adanya:
+  // tidak di-cache, dan saat offline pratinjaunya memang tidak tampil.
+  if (new URL(event.request.url).origin !== self.location.origin) return;
   event.respondWith(
     caches.match(event.request, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;

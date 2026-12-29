@@ -68,6 +68,59 @@ function userLabel(username) {
   return u ? u.name + ' (' + u.username + ')' : (username || '-');
 }
 
+/* ---------------- lokasi Google Maps (tanpa API key) ---------------- */
+function isValidCoord(lat, lng) {
+  return isFinite(lat) && isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 && !(lat === 0 && lng === 0);
+}
+
+/* Baca koordinat dari tautan/teks Google Maps.
+   Mengembalikan { lat, lng }, { shortLink: true } untuk tautan pendek
+   maps.app.goo.gl (tidak bisa di-resolve dari browser karena CORS),
+   atau null bila tidak ditemukan. */
+function parseGoogleMapsInput(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  if (/(maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(raw)) return { shortLink: true };
+  let decoded = raw;
+  try { decoded = decodeURIComponent(raw); } catch (e) { /* pakai teks asli */ }
+  const num = '(-?\\d{1,3}(?:\\.\\d+)?)';
+  const patterns = [
+    new RegExp('!3d' + num + '!4d' + num),                       // data tempat: !3dLAT!4dLNG
+    new RegExp('@' + num + ',' + num),                            // .../@lat,lng,17z
+    new RegExp('[?&](?:q|query|ll|center|destination)=' + num + '[,+ ]+' + num), // ?q=lat,lng
+    new RegExp('^' + num + '\\s*[,;]\\s*' + num + '$')           // teks "lat, lng"
+  ];
+  for (const re of patterns) {
+    const m = decoded.match(re);
+    if (m) {
+      const lat = parseFloat(m[1]), lng = parseFloat(m[2]);
+      if (isValidCoord(lat, lng)) return { lat, lng };
+    }
+  }
+  return null;
+}
+
+const gmapsEmbedUrl = (lat, lng) => 'https://www.google.com/maps?q=' + lat + ',' + lng + '&z=17&output=embed';
+const gmapsOpenUrl = (lat, lng) => 'https://www.google.com/maps/search/?api=1&query=' + lat + ',' + lng;
+
+/* Pratinjau Google Maps; saat offline tampil fallback koordinat + tautan. */
+function googleMapsBlock(lat, lng) {
+  lat = parseFloat(lat); lng = parseFloat(lng);
+  if (!isValidCoord(lat, lng)) return '';
+  const coordText = lat.toFixed(6) + ', ' + lng.toFixed(6);
+  const openBtn = `<a class="btn small ghost" href="${gmapsOpenUrl(lat, lng)}" target="_blank" rel="noopener">🗺️ Buka di Google Maps</a>`;
+  if (!navigator.onLine) {
+    return `<div class="gmaps-box"><p class="gmaps-note">📍 Titik rumah: <b>${coordText}</b><br>
+      Pratinjau Google Maps butuh internet — Anda sedang offline. Data tetap tersimpan di perangkat.</p>
+      <div class="gmaps-actions">${openBtn}</div></div>`;
+  }
+  return `<div class="gmaps-box">
+    <iframe class="gmaps-embed" src="${gmapsEmbedUrl(lat, lng)}" loading="lazy"
+      referrerpolicy="no-referrer-when-downgrade" title="Pratinjau lokasi rumah di Google Maps" allowfullscreen></iframe>
+    <div class="gmaps-actions"><span class="gmaps-coord">📍 ${coordText}</span>${openBtn}</div>
+  </div>`;
+}
+
 let toastTimer = null;
 function toast(msg) {
   const old = $('.toast');
@@ -431,6 +484,7 @@ function openDetail(id) {
     <tr><td>Listrik / Air / Jamban</td><td>${esc(house.electricity || '-')} / ${esc(house.water || '-')} / ${esc(house.toilet || '-')}</td></tr>
     <tr><td>Koordinat rumah</td><td>${house.lat != null ? house.lat + ', ' + house.lng : '-'}</td></tr>
   </table>
+  ${googleMapsBlock(house.lat, house.lng)}
   <h3 style="margin-bottom:10px">Anggota Keluarga (${h.members.length})</h3>
   ${h.members.map((m) => {
     const age = ageFromDob(m.dob);
@@ -520,8 +574,19 @@ function openHouseholdForm(existing) {
           ${['Milik Sendiri', 'Bersama/Umum', 'Tidak Ada'].map((v) => `<option ${house.toilet === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
         <div class="field"><label>Latitude</label><input name="lat" inputmode="decimal" value="${house.lat == null ? '' : house.lat}" placeholder="-6.238300"></div>
         <div class="field"><label>Longitude</label><input name="lng" inputmode="decimal" value="${house.lng == null ? '' : house.lng}" placeholder="107.000000"></div>
+        <div class="field full"><label>Tempel tautan / koordinat Google Maps</label>
+          <input id="gmapsInput" type="text" placeholder="mis. https://www.google.com/maps/@-6.2383,107.0000,17z atau -6.2383, 107.0000">
+          <p class="field-hint">Koordinat terbaca otomatis dari tautan Google Maps. Untuk tautan pendek
+          <b>maps.app.goo.gl</b>: buka tautannya di Google Maps, tekan lama titik rumah sampai koordinat tampil, lalu salin koordinatnya ke sini.</p>
+          <div id="gmapsStatus" class="gmaps-status" role="status"></div>
+        </div>
       </div>
-      <button type="button" class="btn small ghost" id="gpsBtn">📍 Ambil lokasi GPS perangkat</button>
+      <div class="gmaps-actions">
+        <button type="button" class="btn small ghost" id="gpsBtn">📍 Ambil Lokasi GPS</button>
+        <a class="btn small ghost" href="https://www.google.com/maps" target="_blank" rel="noopener">🗺️ Pilih di Google Maps</a>
+        <button type="button" class="btn small ghost" id="gmapsApplyBtn">Terapkan Tautan</button>
+      </div>
+      <div id="gmapsPreview">${googleMapsBlock(house.lat, house.lng)}</div>
     </fieldset>
     <fieldset><legend>Anggota Keluarga</legend>
       <div id="membersWrap">${h.members.map((m, i) => memberFields(m, i)).join('')}</div>
@@ -548,16 +613,53 @@ function openHouseholdForm(existing) {
     wrap.insertAdjacentHTML('beforeend', memberFields(null, $$('[data-member]', wrap).length));
     bindRemove();
   });
+  const latInput = $('[name=lat]', modal);
+  const lngInput = $('[name=lng]', modal);
+  const gmapsInput = $('#gmapsInput', modal);
+  const gmapsStatus = $('#gmapsStatus', modal);
+  const updateGmapsPreview = () => {
+    $('#gmapsPreview', modal).innerHTML = googleMapsBlock(latInput.value, lngInput.value);
+  };
+  const applyGmapsInput = (showError) => {
+    const value = gmapsInput.value.trim();
+    if (!value) { gmapsStatus.textContent = ''; gmapsStatus.className = 'gmaps-status'; return; }
+    const parsed = parseGoogleMapsInput(value);
+    if (parsed && parsed.shortLink) {
+      gmapsStatus.className = 'gmaps-status warn';
+      gmapsStatus.textContent = 'Tautan pendek maps.app.goo.gl tidak bisa dibaca langsung. Buka tautan itu di Google Maps, tekan lama titik rumah sampai koordinat tampil, lalu salin koordinatnya (mis. -6.238300, 107.000000) ke kolom ini.';
+      return;
+    }
+    if (parsed) {
+      latInput.value = parsed.lat.toFixed(6);
+      lngInput.value = parsed.lng.toFixed(6);
+      gmapsStatus.className = 'gmaps-status ok';
+      gmapsStatus.textContent = '✅ Koordinat terbaca dari Google Maps: ' + latInput.value + ', ' + lngInput.value;
+      updateGmapsPreview();
+      return;
+    }
+    if (showError) {
+      gmapsStatus.className = 'gmaps-status warn';
+      gmapsStatus.textContent = 'Koordinat tidak ditemukan. Tempel tautan Google Maps yang memuat @lat,lng atau ?q=lat,lng, atau tulis koordinatnya langsung: -6.238300, 107.000000.';
+    }
+  };
+  gmapsInput.addEventListener('input', () => applyGmapsInput(false));
+  gmapsInput.addEventListener('change', () => applyGmapsInput(true));
+  $('#gmapsApplyBtn', modal).addEventListener('click', () => applyGmapsInput(true));
+  latInput.addEventListener('change', updateGmapsPreview);
+  lngInput.addEventListener('change', updateGmapsPreview);
   $('#gpsBtn', modal).addEventListener('click', () => {
     if (!navigator.geolocation) return toast('Perangkat tidak mendukung GPS.');
     toast('Mengambil lokasi…');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        $('[name=lat]', modal).value = pos.coords.latitude.toFixed(6);
-        $('[name=lng]', modal).value = pos.coords.longitude.toFixed(6);
+        latInput.value = pos.coords.latitude.toFixed(6);
+        lngInput.value = pos.coords.longitude.toFixed(6);
+        gmapsStatus.className = 'gmaps-status ok';
+        gmapsStatus.textContent = '✅ Lokasi rumah terisi dari GPS perangkat.';
+        updateGmapsPreview();
         toast('Lokasi rumah terisi dari GPS.');
       },
-      () => toast('Gagal mengambil lokasi. Isi koordinat manual saja.'),
+      () => toast('Gagal mengambil lokasi. Pilih titik di Google Maps atau isi koordinat manual.'),
       { timeout: 10000 }
     );
   });
@@ -623,7 +725,7 @@ function renderMap() {
   const selected = withCoords.find((h) => h.id === state.selectedMapId);
   $('#main').innerHTML = `
   <div class="page-head"><h2>Peta Rumah Warga</h2>
-    <p class="hint">Peta skematik dari koordinat rumah — tetap tampil offline tanpa tile peta internet. Ketuk pin untuk ringkasan KK. ${withCoords.length} rumah bertitik lokasi.</p></div>
+    <p class="hint">Peta skematik dari koordinat rumah — tetap tampil offline. Ketuk pin atau pilih rumah di daftar untuk melihat titiknya di Google Maps (pratinjau Google Maps butuh internet). ${withCoords.length} rumah bertitik lokasi.</p></div>
   <div class="map-wrap">
     <canvas id="mapCanvas" width="1000" height="620" aria-label="Peta skematik rumah warga"></canvas>
     <div class="map-legend">
@@ -633,7 +735,16 @@ function renderMap() {
       <span>— jalan desa (skema)</span>
     </div>
   </div>
-  <div id="mapDetail">${selected ? mapDetailHtml(selected) : '<div class="empty">Ketuk salah satu pin rumah pada peta untuk melihat ringkasannya.</div>'}</div>`;
+  <div id="mapDetail">${selected ? mapDetailHtml(selected) : '<div class="empty">Ketuk salah satu pin rumah pada peta untuk melihat ringkasannya dan titiknya di Google Maps.</div>'}</div>
+  ${withCoords.length ? `<div class="card"><h3>Rumah di Google Maps</h3>
+    <div class="map-house-list">
+    ${withCoords.map((h) => `<div class="map-house-row ${h.id === state.selectedMapId ? 'selected' : ''}">
+      <button type="button" class="map-house-pick" data-map-pick="${h.id}">
+        <b>${esc(h.head)}</b><span>RT ${esc(h.rt)} / RW ${esc(h.rw)} · ${esc(h.dusun)}</span>
+      </button>
+      <a class="btn small ghost" href="${gmapsOpenUrl(h.house.lat, h.house.lng)}" target="_blank" rel="noopener">🗺️ Buka di Google Maps</a>
+    </div>`).join('')}
+    </div></div>` : ''}`;
 
   const canvas = $('#mapCanvas');
   const ctx = canvas.getContext('2d');
@@ -711,11 +822,18 @@ function mapDetailHtml(h) {
       <span>Rumah: <b>${esc(h.house.condition)}</b></span>
       <span>Diinput: <b>${esc(userLabel(h.createdBy))}</b></span>
     </div>
+    ${googleMapsBlock(h.house.lat, h.house.lng)}
     <div class="actions"><button class="btn ghost" type="button" data-map-open="${h.id}">Lihat Detail KK</button></div></div>`;
 }
 function bindMapDetail() {
   const b = $('[data-map-open]');
   if (b) b.addEventListener('click', () => openDetail(b.dataset.mapOpen));
+  $$('[data-map-pick]').forEach((btn) => btn.addEventListener('click', () => {
+    state.selectedMapId = btn.dataset.mapPick;
+    renderMap();
+    const detail = $('#mapDetail');
+    if (detail) detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }));
 }
 
 /* ---------------- export CSV ---------------- */
@@ -768,6 +886,7 @@ function renderSettings() {
   <div class="card"><h3>Tentang &amp; Privasi</h3>
     <p style="color:var(--muted);font-size:.9rem;margin:0">SensusKu adalah aplikasi pendataan internal desa/kelurahan untuk portofolio, bukan sensus resmi BPS.
     Seluruh data pada versi demo ini fiktif dan tersimpan hanya di localStorage perangkat ini — tidak dikirim ke server mana pun.
+    Pengecualian: pratinjau Google Maps memuat peta dari Google saat online, sehingga koordinat rumah yang sedang dibuka terkirim ke Google; tanpa internet pratinjau tidak dimuat.
     No. KK/NIK selalu ditampilkan dan diexport dalam keadaan tersamar. Untuk pemakaian nyata, aplikasi harus memakai server
     dengan login terenkripsi, hashing kata sandi, dan persetujuan warga.</p></div>`;
   $('#installBtn').addEventListener('click', installApp);

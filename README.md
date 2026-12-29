@@ -27,6 +27,13 @@ lokasinya, alur verifikasi, dashboard statistik, dan export CSV untuk Excel.
 - Pencarian serta filter RT/RW/status.
 - Peta rumah skematik (canvas) dari koordinat rumah — tampil **offline**
   tanpa tile peta internet; ketuk pin untuk ringkasan KK.
+- **Lokasi Google Maps** (tanpa API key/biaya): ambil titik rumah dari GPS
+  perangkat, pilih titik di Google Maps lalu tempel tautan/koordinatnya
+  (terbaca otomatis dari format `@lat,lng`, `?q=lat,lng`, dan teks
+  `lat, lng`), pratinjau peta Google Maps di detail KK dan tab Peta,
+  serta tombol **Buka di Google Maps** per rumah. Tautan pendek
+  `maps.app.goo.gl` tidak bisa dibaca langsung dari browser — aplikasi
+  memandu pengguna menyalin koordinatnya dari Google Maps.
 - Export CSV (UTF-8 BOM) yang terbuka rapi di Excel.
 - PWA: bisa diinstal di layar utama HP, berjalan offline setelah terinstal,
   ada indikator online/offline dan tombol reset data demo.
@@ -92,10 +99,29 @@ Setelah deploy, buka alamat HTTPS-nya di HP dan instal seperti di bawah.
 
 Di iPhone (Safari): tombol **Bagikan** → **“Tambahkan ke Layar Utama”**.
 
+## Lokasi Google Maps
+
+Titik rumah diambil dari Google Maps/GPS:
+
+1. Di form KK, ketuk **Ambil Lokasi GPS** saat berada di rumah warga, atau
+2. Ketuk **Pilih di Google Maps**, tentukan titik rumah, salin tautan atau
+   koordinatnya, lalu tempel ke kolom *Tempel tautan / koordinat Google
+   Maps* — latitude/longitude terisi otomatis. Untuk tautan pendek
+   `maps.app.goo.gl`, buka dulu tautannya, tekan lama titik rumah sampai
+   koordinat tampil, lalu salin koordinatnya.
+3. Detail KK dan tab Peta menampilkan pratinjau Google Maps serta tombol
+   **Buka di Google Maps** untuk navigasi ke rumah warga.
+
+Pratinjau Google Maps **butuh internet**; saat offline aplikasi menampilkan
+koordinat dan tautannya saja, sementara data pendataan tetap tersimpan dan
+bisa diisi offline. Peta skematik di tab Peta juga tetap tampil offline.
+
 ## Privasi data
 
 - Data hanya tersimpan di **localStorage perangkat**; tidak ada pengiriman
-  ke server, analitik, atau pihak ketiga.
+  ke server atau analitik. Satu-satunya pihak ketiga adalah **Google Maps**:
+  saat pratinjau peta dimuat (online), koordinat rumah yang sedang dibuka
+  terkirim ke Google. Saat offline pratinjau tidak dimuat.
 - No. KK/NIK ditampilkan dan diexport **tersamar** (4 digit awal + 4 digit akhir).
 - Jangan memasukkan data warga asli ke versi demo ini. Pemakaian nyata harus
   melalui persetujuan warga, server yang aman, pembatasan akses per peran di
@@ -115,4 +141,5 @@ sensusku-pwa/
 ```
 
 Teknologi: HTML, CSS, dan JavaScript murni — tanpa framework, tanpa CDN,
-tanpa build step, sehingga ringan dan benar-benar bisa offline.
+tanpa build step, sehingga ringan dan bisa offline (kecuali pratinjau
+Google Maps yang memang memuat peta dari Google saat online).
